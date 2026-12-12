@@ -1,0 +1,191 @@
+https://teachablemachine.withgoogle.com/models/7T1cXbBCo/
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>AI 가위바위보</title>
+  <!-- 요청하신 버전의 Teachable Machine 라이브러리 불러오기 -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+  <style>
+    /* 화면을 보기 좋게 가운데로 정렬하는 간단한 스타일 */
+    body {
+      font-family: 'Malgun Gothic', sans-serif;
+      text-align: center;
+      margin-top: 30px;
+      background-color: #f9f9f9;
+    }
+    input {
+      width: 350px;
+      padding: 8px;
+      font-size: 14px;
+    }
+    button {
+      padding: 10px 15px;
+      font-size: 15px;
+      margin: 5px;
+      cursor: pointer;
+    }
+    #webcam-box {
+      margin: 15px auto;
+      width: 240px;
+      height: 240px;
+      border: 3px solid #333;
+      background: #000;
+    }
+    #ai-text {
+      font-size: 20px;
+      font-weight: bold;
+      color: #333;
+    }
+    /* 카운트다운과 최종 결과를 크게 보여주는 글자 */
+    #big-text {
+      font-size: 64px;
+      font-weight: bold;
+      color: #0066cc;
+      margin-top: 15px;
+    }
+  </style>
+</head>
+<body>
+
+  <h2>✌️✊🖐️ AI 가위바위보</h2>
+
+  <!-- 1. 모델 링크 입력칸 -->
+  <div>
+    <input type="text" id="model-url" placeholder="티처블 머신 모델 링크를 붙여넣으세요">
+  </div>
+
+  <!-- 2. 버튼 3개 (게임 시작 버튼은 처음에 비활성화) -->
+  <div>
+    <button onclick="startCamera()">1. 모델·카메라 시작</button>
+    <button onclick="connectArduino()">2. 아두이노 연결</button>
+    <button id="game-btn" onclick="startGame()" disabled>3. 게임 시작</button>
+  </div>
+
+  <!-- 3. 웹캠 화면이 들어갈 자리 -->
+  <div id="webcam-box"></div>
+
+  <!-- 4. 실시간 인식 결과 & 큰 카운트다운/결과 글자 -->
+  <div id="ai-text">준비 중...</div>
+  <div id="big-text">대기 중</div>
+
+  <script>
+    let model, webcam;          // AI 모델과 웹캠을 담을 변수
+    let writer;                 // 아두이노로 글자를 보낼 도구
+    let bestClass = "";         // 지금 확률이 가장 높은 손 모양
+    let bestProb = 0;           // 지금 가장 높은 확률 (0 ~ 1 사이 숫자)
+
+    // [기능 1] 모델 불러오기 & 웹캠 켜기
+    async function startCamera() {
+      let url = document.getElementById("model-url").value.trim();
+      if (url === "") {
+        alert("모델 링크를 먼저 입력해 주세요!");
+        return;
+      }
+      // 링크 끝에 '/'가 없으면 자동으로 붙여주기
+      if (!url.endsWith("/")) {
+        url += "/";
+      }
+
+      document.getElementById("ai-text").innerText = "모델을 불러오는 중...";
+
+      // 모델 파일 2개 불러오기
+      model = await tmImage.load(url + "model.json", url + "metadata.json");
+
+      // 웹캠 설정 (가로 240, 세로 240, 좌우 반전 true)
+      webcam = new tmImage.Webcam(240, 240, true);
+      await webcam.setup(); // 카메라 권한 요청
+      await webcam.play();  // 카메라 시작
+
+      // 화면에 웹캠 띄우기
+      const box = document.getElementById("webcam-box");
+      box.innerHTML = "";
+      box.appendChild(webcam.canvas);
+
+      // 웹캠 화면을 계속 분석하는 반복문 시작
+      window.requestAnimationFrame(loop);
+    }
+
+    // 웹캠 화면을 1초에 수십 번씩 계속 분석하는 함수
+    async function loop() {
+      webcam.update(); // 웹캠 화면 새로고침
+      const predictions = await model.predict(webcam.canvas); // AI 예측 실행
+
+      // 가장 확률이 높은 클래스 찾기
+      bestProb = 0;
+      for (let i = 0; i < predictions.length; i++) {
+        if (predictions[i].probability > bestProb) {
+          bestProb = predictions[i].probability;
+          bestClass = predictions[i].className;
+        }
+      }
+
+      // 화면에 현재 손 모양과 확률(%) 표시
+      const percent = (bestProb * 100).toFixed(1);
+      document.getElementById("ai-text").innerText = `인식: ${bestClass} (${percent}%)`;
+
+      window.requestAnimationFrame(loop); // 다음 프레임 계속 실행
+    }
+
+    // [기능 2] 아두이노와 USB 시리얼 통신 연결 (속도 9600)
+    async function connectArduino() {
+      try {
+        const port = await navigator.serial.requestPort(); // 포트 선택창 열기
+        await port.open({ baudRate: 9600 });               // 통신 속도 9600으로 열기
+
+        // 글자를 아두이노로 보낼 수 있게 변환기 연결
+        const encoder = new TextEncoderStream();
+        encoder.readable.pipeTo(port.writable);
+        writer = encoder.writable.getWriter();
+
+        alert("아두이노가 연결되었습니다!");
+        // 아두이노가 연결되었으므로 '3. 게임 시작' 버튼 활성화
+        document.getElementById("game-btn").disabled = false;
+      } catch (err) {
+        alert("연결에 실패했습니다. 아두이노 시리얼 모니터가 닫혀 있는지 확인하세요.");
+      }
+    }
+
+    // [기능 3] 게임 시작 버튼 눌렀을 때 3, 2, 1 카운트다운 후 전송
+    function startGame() {
+      const bigText = document.getElementById("big-text");
+      let count = 3;
+      bigText.innerText = count; // 3 표시
+
+      // 1초(1000ms)마다 실행되는 타이머
+      const timer = setInterval(async () => {
+        count--; // 숫자 1씩 줄이기
+
+        if (count > 0) {
+          bigText.innerText = count; // 2, 1 순서대로 표시
+        } else {
+          clearInterval(timer); // 카운트다운 끝! 타이머 멈추기
+          await sendResult();   // 최종 결과 판정 및 아두이노 전송
+        }
+      }, 1000);
+    }
+
+    // 카운트다운이 끝난 순간의 결과를 아두이노로 보내는 함수
+    async function sendResult() {
+      const bigText = document.getElementById("big-text");
+      let signal = "";
+
+      // 손 모양을 아두이노용 한 글자로 바꾸기
+      if (bestClass === "가위") signal = "S";
+      else if (bestClass === "바위") signal = "R";
+      else if (bestClass === "보") signal = "P";
+
+      // 조건: 확률이 0.8(80%)보다 낮거나, 가위/바위/보가 아니면 보내지 않음
+      if (bestProb < 0.8 || signal === "") {
+        bigText.innerText = `다시! (${bestClass})`;
+        return;
+      }
+
+      // 조건을 통과했으면 아두이노로 글자 전송!
+      await writer.write(signal);
+      bigText.innerText = `${bestClass}!`;
+    }
+  </script>
+</body>
+</html>
